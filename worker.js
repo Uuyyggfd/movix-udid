@@ -25,7 +25,8 @@ export default {
         status: "online",
         bot: "MOVIX",
         token: Boolean(env.TELEGRAM_BOT_TOKEN),
-        admin: Boolean(env.ADMIN_CHAT_ID)
+        admin: Boolean(env.ADMIN_CHAT_ID),
+        kv: Boolean(env.UDID_KV)
       });
     }
 
@@ -38,35 +39,73 @@ export default {
         return new Response("Unauthorized", { status: 401 });
       }
 
-      if (!env.TELEGRAM_BOT_TOKEN) {
-        return new Response("Bot token missing", { status: 500 });
-      }
-
       try {
         const update = await request.json();
         const message = update.message;
         const chatId = message?.chat?.id;
-        const text = message?.text || "";
+        const text = (message?.text || "").trim();
 
-        if (chatId && text === "/start") {
+        if (!chatId || !message) {
+          return Response.json({ ok: true });
+        }
+
+        if (text === "/start") {
           await sendTelegram(env, "sendMessage", {
             chat_id: chatId,
             text:
               "Добро пожаловать в MOVIX!\n\n" +
-              "Мы готовим безопасную систему получения UDID для iPhone.\n\n" +
-              "Пока сервис находится в разработке. " +
-              "Не устанавливайте тестовые профили."
+              "Отправьте сюда UDID вашего iPhone, полученный самостоятельно.\n\n" +
+              "После проверки мы передадим его администратору.\n\n" +
+              "Отправляя UDID, вы соглашаетесь на его передачу администратору MOVIX."
           });
-        } else if (chatId && text === "/help") {
+
+          return Response.json({ ok: true });
+        }
+
+        if (text === "/help") {
           await sendTelegram(env, "sendMessage", {
             chat_id: chatId,
-            text: "MOVIX — помощь по работе сервиса UDID. Скоро здесь появится инструкция."
+            text: "Отправьте UDID iPhone одним сообщением. Обычно это 40 шестнадцатеричных символов."
           });
+
+          return Response.json({ ok: true });
         }
+
+        // Не пересылаем сообщения самого администратора
+        if (String(chatId) === String(env.ADMIN_CHAT_ID)) {
+          return Response.json({ ok: true });
+        }
+
+        // Формат UDID: 40 шестнадцатеричных символов
+        if (!/^[0-9a-fA-F]{40}$/.test(text)) {
+          await sendTelegram(env, "sendMessage", {
+            chat_id: chatId,
+            text: "Не удалось распознать UDID. Отправьте корректный UDID из 40 символов."
+          });
+
+          return Response.json({ ok: true });
+        }
+
+        const result = await sendTelegram(env, "sendMessage", {
+          chat_id: env.ADMIN_CHAT_ID,
+          text:
+            "Новый UDID для MOVIX\n\n" +
+            "UDID: " + text.toUpperCase() + "\n" +
+            "Telegram ID клиента: " + chatId
+        });
+
+        if (!result.ok) {
+          throw new Error("Admin notification failed");
+        }
+
+        await sendTelegram(env, "sendMessage", {
+          chat_id: chatId,
+          text: "UDID принят и передан администратору MOVIX."
+        });
 
         return Response.json({ ok: true });
       } catch {
-        return Response.json({ ok: false }, { status: 200 });
+        return Response.json({ ok: false });
       }
     }
 
