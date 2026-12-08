@@ -71,10 +71,6 @@ export default {
           return Response.json({ ok: true });
         }
 
-        // Не пересылаем сообщения самого администратора
-        if (String(chatId) === String(env.ADMIN_CHAT_ID)) {
-          return Response.json({ ok: true });
-        }
 
         // Формат UDID: 40 шестнадцатеричных символов
         if (!/^[0-9a-fA-F]{40}$/.test(text)) {
