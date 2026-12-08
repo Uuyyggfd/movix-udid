@@ -2,6 +2,9 @@ name = "movix-github"
 main = "worker.js"
 compatibility_date = "2026-12-08"
 
+[vars]
+ADMIN_CHAT_ID = "8008409429"
+
 [[kv_namespaces]]
 binding = "UDID_KV"
 id = "89d53adc10674fa3b25e623b32328cdf"
