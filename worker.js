@@ -35,7 +35,7 @@ if (url.pathname === "/test-library") {
     generateProfile: typeof generateProfile,
     parseProfileServiceResponse: typeof parseProfileServiceResponse
   });
-}   
+}
   
     if (url.pathname === "/telegram" && request.method === "POST") {
       const secret = request.headers.get(
