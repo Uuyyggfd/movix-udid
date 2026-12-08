@@ -1,4 +1,4 @@
-
+import { generateProfile, parseProfileServiceResponse } from "@udid-tools/core";
 async function sendTelegram(env, method, data) {
   const response = await fetch(
     `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
