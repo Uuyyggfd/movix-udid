@@ -1,29 +1,5 @@
 
-import {
-  generateProfile,
-  parseProfileServiceResponse
-} from "@udid-tools/core";
 
-async function sendTelegram(env, method, data) {
-  const response = await fetch(
-    `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data)
-    }
-  );
-
-  return response.json();
-}
-
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-
-    if (url.pathname === "/") {
-      return new Response("MOVIX is running");
-    }
 
     if (url.pathname === "/health") {
       return Response.json({
@@ -145,10 +121,4 @@ export default {
 
         return Response.json({ ok: true });
       } catch {
-        return Response.json({ ok: false });
-      }
-    }
-
-    return new Response("Not Found", { status: 404 });
-  }
-};
+        return Response.json({ ok: 
