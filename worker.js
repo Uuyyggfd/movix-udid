@@ -30,6 +30,13 @@ export default {
       });
     }
 
+if (url.pathname === "/test-library") {
+  return Response.json({
+    generateProfile: typeof generateProfile,
+    parseProfileServiceResponse: typeof parseProfileServiceResponse
+  });
+}   
+  
     if (url.pathname === "/telegram" && request.method === "POST") {
       const secret = request.headers.get(
         "X-Telegram-Bot-Api-Secret-Token"
