@@ -1,4 +1,9 @@
-import { generateProfile, parseProfileServiceResponse } from "@udid-tools/core";
+
+import {
+  generateProfile,
+  parseProfileServiceResponse
+} from "@udid-tools/core";
+
 async function sendTelegram(env, method, data) {
   const response = await fetch(
     `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
@@ -30,13 +35,44 @@ export default {
       });
     }
 
-if (url.pathname === "/test-library") {
-  return Response.json({
-    generateProfile: typeof generateProfile,
-    parseProfileServiceResponse: typeof parseProfileServiceResponse
-  });
-}
-  
+    // Тест генерации профиля
+    if (url.pathname === "/test-library") {
+      try {
+        const generated = await generateProfile({
+          profile: {
+            kind: "profile-service",
+            identifier: "com.movix.profile-service",
+            displayName: "MOVIX Device Identification",
+            organization: "MOVIX",
+            service: {
+              responseUrl:
+                "https://movix-github.movsbestl.workers.dev/profile-response",
+              deviceAttributes: ["UDID"]
+            }
+          }
+        });
+
+        if (!generated.ok) {
+          return Response.json({
+            ok: false,
+            error: generated.error.code
+          });
+        }
+
+        return Response.json({
+          ok: true,
+          contentType: generated.value.contentType,
+          dataLength: generated.value.data.length
+        });
+      } catch (error) {
+        return Response.json({
+          ok: false,
+          error: "GENERATION_FAILED"
+        }, { status: 500 });
+      }
+    }
+
+    // Telegram webhook
     if (url.pathname === "/telegram" && request.method === "POST") {
       const secret = request.headers.get(
         "X-Telegram-Bot-Api-Secret-Token"
@@ -72,18 +108,19 @@ if (url.pathname === "/test-library") {
         if (text === "/help") {
           await sendTelegram(env, "sendMessage", {
             chat_id: chatId,
-            text: "Отправьте UDID iPhone одним сообщением. Обычно это 40 шестнадцатеричных символов."
+            text:
+              "Отправьте UDID iPhone одним сообщением. Обычно это 40 шестнадцатеричных символов."
           });
 
           return Response.json({ ok: true });
         }
 
-
-        // Формат UDID: 40 шестнадцатеричных символов
+        // Проверка формата UDID
         if (!/^[0-9a-fA-F]{40}$/.test(text)) {
           await sendTelegram(env, "sendMessage", {
             chat_id: chatId,
-            text: "Не удалось распознать UDID. Отправьте корректный UDID из 40 символов."
+            text:
+              "Не удалось распознать UDID. Отправьте корректный UDID из 40 символов."
           });
 
           return Response.json({ ok: true });
