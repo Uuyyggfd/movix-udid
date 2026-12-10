@@ -1,3 +1,4 @@
+
 name = "movix-github"
 main = "worker.js"
 compatibility_date = "2026-12-08"
@@ -8,12 +9,3 @@ ADMIN_CHAT_ID = "8008409429"
 [[kv_namespaces]]
 binding = "UDID_KV"
 id = "89d53adc10674fa3b25e623b32328cdf"
-
-[durable_objects]
-bindings = [
-  { name = "CHALLENGE_STORE", class_name = "ChallengeStore" }
-]
-
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["ChallengeStore"]
