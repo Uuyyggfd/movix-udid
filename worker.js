@@ -155,6 +155,33 @@ async function handleProfile(request, env) {
   });
 }
 
+function createFinalProfile() {
+  const profileUUID = crypto.randomUUID();
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array/>
+  <key>PayloadDescription</key>
+  <string>Завершение запроса MOVIX UDID</string>
+  <key>PayloadDisplayName</key>
+  <string>MOVIX</string>
+  <key>PayloadIdentifier</key>
+  <string>com.movix.udid.result</string>
+  <key>PayloadOrganization</key>
+  <string>MOVIX</string>
+  <key>PayloadUUID</key>
+  <string>${profileUUID}</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+</dict>
+</plist>`;
+}
+
 async function handleProfileResponse(request, env) {
   const url = new URL(request.url);
   const challenge = url.searchParams.get("c");
@@ -172,54 +199,63 @@ async function handleProfileResponse(request, env) {
     });
   }
 
-  const responseBody = await request.arrayBuffer();
+  const data = JSON.parse(saved);
 
-  const parsed = await parseProfileServiceResponse(responseBody, {
-    expectedChallenge: {
-      type: "string",
-      value: challenge
-    },
-    requiredAttributes: ["UDID"]
-  });
+  if (!data.udid) {
+    const responseBody = await request.arrayBuffer();
 
-  if (!parsed.ok) {
-    return new Response("Не удалось проверить ответ iPhone.", {
-      status: 400
+    const parsed = await parseProfileServiceResponse(responseBody, {
+      expectedChallenge: {
+        type: "string",
+        value: challenge
+      },
+      requiredAttributes: ["UDID"]
+    });
+
+    if (!parsed.ok) {
+      return new Response("Не удалось проверить ответ iPhone.", {
+        status: 400
+      });
+    }
+
+    const udid = parsed.value.attributes.udid;
+
+    if (!udid) {
+      return new Response("UDID не найден.", { status: 400 });
+    }
+
+    data.udid = udid;
+
+    await env.UDID_KV.put(
+      key,
+      JSON.stringify(data),
+      { expirationTtl: CHALLENGE_TTL }
+    );
+
+    await sendTelegram(env, "sendMessage", {
+      chat_id: env.ADMIN_CHAT_ID,
+      text:
+        "Новый UDID получен через MOVIX\n\n" +
+        "UDID: " + udid
+    });
+
+    await sendTelegram(env, "sendMessage", {
+      chat_id: data.chatId,
+      text:
+        "UDID успешно получен!\n\n" +
+        "Запрос передан администратору MOVIX."
     });
   }
 
-  const udid = parsed.value.attributes.udid;
+  const finalProfile = createFinalProfile();
 
-  if (!udid) {
-    return new Response("UDID не найден.", { status: 400 });
-  }
-
-  const data = JSON.parse(saved);
-
-  await env.UDID_KV.delete(key);
-
-  await sendTelegram(env, "sendMessage", {
-    chat_id: env.ADMIN_CHAT_ID,
-    text:
-      "Новый UDID получен через MOVIX\n\n" +
-      "UDID: " + udid
-  });
-
-  await sendTelegram(env, "sendMessage", {
-    chat_id: data.chatId,
-    text:
-      "UDID успешно получен!\n\n" +
-      "Запрос передан администратору MOVIX."
-  });
-
-  return new Response(
-    "UDID успешно получен. Можете закрыть эту страницу.",
-    {
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8"
-      }
+  return new Response(finalProfile, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/x-apple-aspen-config",
+      "Cache-Control": "no-store"
     }
-  );
+  });
 }
 
 export default {
