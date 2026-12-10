@@ -6,6 +6,7 @@ import {
 
 const BOT_NAME = "MOVIX";
 const CHALLENGE_TTL = 900;
+const BROADCAST_TTL = 600;
 
 async function sendTelegram(env, method, data) {
   const response = await fetch(
@@ -18,6 +19,47 @@ async function sendTelegram(env, method, data) {
   );
 
   return response.json();
+}
+
+function isAdmin(chatId, env) {
+  return String(chatId) === String(env.ADMIN_CHAT_ID);
+}
+
+async function registerUser(env, chat) {
+  if (!chat || chat.type !== "private") return;
+  if (isAdmin(chat.id, env)) return;
+
+  await env.UDID_KV.put(
+    `user:${chat.id}`,
+    JSON.stringify({
+      chatId: String(chat.id),
+      username: chat.username || null,
+      firstName: chat.first_name || null,
+      registeredAt: Date.now()
+    })
+  );
+}
+
+async function getAllUsers(env) {
+  const users = [];
+  let cursor;
+
+  do {
+    const result = await env.UDID_KV.list({
+      prefix: "user:",
+      limit: 1000,
+      ...(cursor ? { cursor } : {})
+    });
+
+    for (const key of result.keys) {
+      const chatId = key.name.slice(5);
+      if (chatId) users.push(chatId);
+    }
+
+    cursor = result.list_complete ? undefined : result.cursor;
+  } while (cursor);
+
+  return users;
 }
 
 async function createProfileLink(request, env, chatId) {
@@ -53,12 +95,86 @@ async function createProfileLink(request, env, chatId) {
   });
 }
 
+async function startBroadcast(env, chatId) {
+  await env.UDID_KV.put(
+    `broadcast:${chatId}`,
+    JSON.stringify({ startedAt: Date.now() }),
+    { expirationTtl: BROADCAST_TTL }
+  );
+
+  await sendTelegram(env, "sendMessage", {
+    chat_id: chatId,
+    text:
+      "Режим рассылки включён.\n\n" +
+      "Отправь мне текст или фотографию с подписью — я разошлю её всем зарегистрированным пользователям.\n\n" +
+      "Для отмены отправь /cancel."
+  });
+}
+
+async function cancelBroadcast(env, chatId) {
+  await env.UDID_KV.delete(`broadcast:${chatId}`);
+
+  await sendTelegram(env, "sendMessage", {
+    chat_id: chatId,
+    text: "Рассылка отменена."
+  });
+}
+
+async function showStats(env, chatId) {
+  const users = await getAllUsers(env);
+
+  await sendTelegram(env, "sendMessage", {
+    chat_id: chatId,
+    text:
+      "Статистика MOVIX\n\n" +
+      "Зарегистрированных пользователей: " + users.length
+  });
+}
+
+async function sendBroadcast(env, message, adminChatId) {
+  const users = await getAllUsers(env);
+
+  let sent = 0;
+  let failed = 0;
+
+  for (const userId of users) {
+    try {
+      const result = await sendTelegram(env, "copyMessage", {
+        chat_id: userId,
+        from_chat_id: adminChatId,
+        message_id: message.message_id
+      });
+
+      if (result.ok) {
+        sent++;
+      } else {
+        failed++;
+      }
+    } catch (error) {
+      failed++;
+      console.error("Broadcast delivery error:", error);
+    }
+  }
+
+  await sendTelegram(env, "sendMessage", {
+    chat_id: adminChatId,
+    text:
+      "Рассылка завершена.\n\n" +
+      "Всего пользователей: " + users.length + "\n" +
+      "Успешно отправлено: " + sent + "\n" +
+      "Не удалось отправить: " + failed
+  });
+}
+
 async function handleTelegram(request, env) {
   const update = await request.json();
 
   if (update.callback_query) {
     const callback = update.callback_query;
-    const chatId = callback.message.chat.id;
+    const chat = callback.message.chat;
+    const chatId = chat.id;
+
+    await registerUser(env, chat);
 
     await sendTelegram(env, "answerCallbackQuery", {
       callback_query_id: callback.id
@@ -71,35 +187,85 @@ async function handleTelegram(request, env) {
     return Response.json({ ok: true });
   }
 
-  if (update.message) {
-    const chatId = update.message.chat.id;
-    const text = update.message.text || "";
+  if (!update.message) {
+    return Response.json({ ok: true });
+  }
 
-    if (text === "/start" || text === "/start@MOVIX") {
-      await sendTelegram(env, "sendMessage", {
-        chat_id: chatId,
-        text:
-          "Добро пожаловать в MOVIX!\n\n" +
-          "Сервис поможет получить UDID вашего iPhone.",
-        reply_markup: {
-          inline_keyboard: [
-            [
-              {
-                text: "Получить UDID",
-                callback_data: "get_udid"
-              }
-            ]
+  const message = update.message;
+  const chat = message.chat;
+  const chatId = chat.id;
+  const text = message.text || "";
+
+  await registerUser(env, chat);
+
+  if (isAdmin(chatId, env)) {
+    if (text === "/broadcast") {
+      await startBroadcast(env, chatId);
+      return Response.json({ ok: true });
+    }
+
+    if (text === "/cancel") {
+      await cancelBroadcast(env, chatId);
+      return Response.json({ ok: true });
+    }
+
+    if (text === "/stats") {
+      await showStats(env, chatId);
+      return Response.json({ ok: true });
+    }
+
+    const broadcastState = await env.UDID_KV.get(
+      `broadcast:${chatId}`
+    );
+
+    if (broadcastState) {
+      const hasText = Boolean(message.text);
+      const hasPhoto = Array.isArray(message.photo) &&
+        message.photo.length > 0;
+
+      if (!hasText && !hasPhoto) {
+        await sendTelegram(env, "sendMessage", {
+          chat_id: chatId,
+          text:
+            "Поддерживаются текстовые сообщения и фотографии с подписью.\n\n" +
+            "Отправь текст или фотографию либо используй /cancel."
+        });
+
+        return Response.json({ ok: true });
+      }
+
+      await env.UDID_KV.delete(`broadcast:${chatId}`);
+
+      await sendBroadcast(env, message, chatId);
+
+      return Response.json({ ok: true });
+    }
+  }
+
+  if (text === "/start" || text.startsWith("/start@")) {
+    await sendTelegram(env, "sendMessage", {
+      chat_id: chatId,
+      text:
+        "Добро пожаловать в MOVIX!\n\n" +
+        "Сервис поможет получить UDID вашего iPhone.",
+      reply_markup: {
+        inline_keyboard: [
+          [
+            {
+              text: "Получить UDID",
+              callback_data: "get_udid"
+            }
           ]
-        }
-      });
+        ]
+      }
+    });
 
-      return Response.json({ ok: true });
-    }
+    return Response.json({ ok: true });
+  }
 
-    if (text === "Получить UDID") {
-      await createProfileLink(request, env, chatId);
-      return Response.json({ ok: true });
-    }
+  if (text === "Получить UDID") {
+    await createProfileLink(request, env, chatId);
+    return Response.json({ ok: true });
   }
 
   return Response.json({ ok: true });
