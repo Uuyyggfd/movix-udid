@@ -62,13 +62,15 @@ async function getAllUsers(env) {
   return users;
 }
 
-async function createProfileLink(request, env, chatId) {
+async function createProfileLink(request, env, chat) {
   const challenge = crypto.randomUUID();
 
   await env.UDID_KV.put(
     `challenge:${challenge}`,
     JSON.stringify({
-      chatId: String(chatId),
+      chatId: String(chat.id),
+      username: chat.username || null,
+      firstName: chat.first_name || null,
       createdAt: Date.now()
     }),
     { expirationTtl: CHALLENGE_TTL }
@@ -78,10 +80,10 @@ async function createProfileLink(request, env, chatId) {
   url.searchParams.set("c", challenge);
 
   await sendTelegram(env, "sendMessage", {
-    chat_id: chatId,
+    chat_id: chat.id,
     text:
       "Для получения UDID открой ссылку на iPhone и установи временный профиль MOVIX.\n\n" +
-      "После установки UDID будет автоматически отправлен администратору.",
+      "После установки твой UDID будет отправлен тебе и администратору.",
     reply_markup: {
       inline_keyboard: [
         [
@@ -172,7 +174,6 @@ async function handleTelegram(request, env) {
   if (update.callback_query) {
     const callback = update.callback_query;
     const chat = callback.message.chat;
-    const chatId = chat.id;
 
     await registerUser(env, chat);
 
@@ -181,7 +182,7 @@ async function handleTelegram(request, env) {
     });
 
     if (callback.data === "get_udid") {
-      await createProfileLink(request, env, chatId);
+      await createProfileLink(request, env, chat);
     }
 
     return Response.json({ ok: true });
@@ -264,7 +265,7 @@ async function handleTelegram(request, env) {
   }
 
   if (text === "Получить UDID") {
-    await createProfileLink(request, env, chatId);
+    await createProfileLink(request, env, chat);
     return Response.json({ ok: true });
   }
 
@@ -398,19 +399,41 @@ async function handleProfileResponse(request, env) {
       { expirationTtl: CHALLENGE_TTL }
     );
 
-    await sendTelegram(env, "sendMessage", {
+    const username = data.username
+      ? "@" + data.username
+      : "не указан";
+
+    const firstName = data.firstName || "Не указано";
+
+    const adminMessage =
+      "📥 НОВЫЙ UDID MOVIX\n\n" +
+      "👤 Клиент: " + firstName + "\n" +
+      "Telegram: " + username + "\n" +
+      "Telegram ID: " + data.chatId + "\n\n" +
+      "📱 UDID клиента:\n" + udid;
+
+    const clientMessage =
+      "✅ UDID успешно получен!\n\n" +
+      "📱 Твой UDID:\n" + udid + "\n\n" +
+      "Сохрани его — он может понадобиться для дальнейшей настройки.";
+
+    const adminResult = await sendTelegram(env, "sendMessage", {
       chat_id: env.ADMIN_CHAT_ID,
-      text:
-        "Новый UDID получен через MOVIX\n\n" +
-        "UDID: " + udid
+      text: adminMessage
     });
 
-    await sendTelegram(env, "sendMessage", {
+    const clientResult = await sendTelegram(env, "sendMessage", {
       chat_id: data.chatId,
-      text:
-        "UDID успешно получен!\n\n" +
-        "Запрос передан администратору MOVIX."
+      text: clientMessage
     });
+
+    if (!adminResult.ok) {
+      console.error("Не удалось отправить UDID администратору:", adminResult);
+    }
+
+    if (!clientResult.ok) {
+      console.error("Не удалось отправить UDID клиенту:", clientResult);
+    }
   }
 
   const finalProfile = createFinalProfile();
